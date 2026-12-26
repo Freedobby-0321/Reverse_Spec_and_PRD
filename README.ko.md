@@ -265,6 +265,10 @@ PDF 테스트는 `weasyprint` 필요)로 검증한다. 공개 프로젝트에도
 픽스처로만 검증했고, 대형 코드베이스 분할 모드의 서브에이전트 위임은 절차로만 작성돼 실행해본 적이 없다.
 `reference.md` 1-I 참조.
 
+## 라이선스
+
+[MIT](LICENSE)
+
 ## 참고
 
 - 공식 문서 기반 준수 리뷰: [`docs/skill-mcp-review.md`](docs/skill-mcp-review.md)

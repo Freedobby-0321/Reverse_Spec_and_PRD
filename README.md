@@ -274,6 +274,10 @@ and the subagent delegation in the large-codebase split mode is written as a pro
 never been run. See
 `reference.md` 1-I.
 
+## License
+
+[MIT](LICENSE)
+
 ## See also
 
 - Official-docs-based compliance review: [`docs/skill-mcp-review.md`](docs/skill-mcp-review.md)

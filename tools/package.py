@@ -51,6 +51,7 @@ def build(out_dir: pathlib.Path) -> list:
                     z.writestr(rel.as_posix(), upload_skill_md(f.read_text(encoding="utf-8")))
                 else:
                     z.write(f, rel.as_posix())
+            z.write(ROOT / "LICENSE", f"{skill}/LICENSE")  # MIT: 배포본에 고지 필요
         built.append(target)
     return built
 

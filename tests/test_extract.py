@@ -251,7 +251,8 @@ class Distribution(unittest.TestCase):
                     md = z.read(f"{skill}/SKILL.md").decode("utf-8")
                 # 최상위는 스킬 폴더 하나, 실행에 필요한 파일은 모두 포함
                 self.assertEqual({n.split("/")[0] for n in names}, {skill})
-                for f in ("reference.md", "scripts/extract.py", "scripts/flowgen.py", "scripts/render.py"):
+                for f in ("LICENSE", "reference.md", "scripts/extract.py", "scripts/flowgen.py",
+                          "scripts/render.py"):
                     self.assertIn(f"{skill}/{f}", names)
                 self.assertFalse([n for n in names if "__pycache__" in n])
                 front = md.split("---\n")[1]
