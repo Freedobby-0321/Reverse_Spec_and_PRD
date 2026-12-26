@@ -773,9 +773,45 @@ def _pascal(parts: list) -> str:
     return "".join(w[:1].upper() + w[1:] for w in words) or "Index"
 
 
+_MIDDLEWARE_RE = re.compile(r"^((?:.*/)?)middleware\.(?:ts|js)$")
+
+
+def _lookahead_exclusions(matcher: str) -> tuple:
+    """`/((?!api|_next/static).*)`처럼 부정 전방탐색으로 뺀 경로 접두사 (글자 그대로인 것만)."""
+    if not matcher.startswith("/((?!"):
+        return ()
+    alts, buf, depth = [], "", 0
+    for c in matcher[len("/((?!"):]:
+        if c == ")" and depth == 0:
+            break
+        if c == "|" and depth == 0:
+            alts.append(buf)
+            buf = ""
+            continue
+        depth += (c == "(") - (c == ")")
+        buf += c
+    return tuple("/" + a for a in alts + [buf] if re.fullmatch(r"[\w\-/]+", a))
+
+
+def _matcher_rules(src: str) -> list:
+    """middleware 적용 범위 [(경로 접두사, 제외 접두사들)]. matcher가 없으면 Next는 모든
+    요청에 실행한다. 읽지 못하는 matcher(변수 참조 등)도 전체로 본다 — 좁게 잡으면 보호
+    화면이 '공개'로 남는다."""
+    rules = []
+    mm = re.search(r"matcher\s*:\s*(\[[^\]]*\]|['\"][^'\"]*['\"])", src, re.S)
+    for _, v, _, _ in _scan_args(mm.group(1)) if mm else []:
+        if not v.startswith("/"):
+            continue
+        if v.startswith("/(") or v == "/:path*":
+            rules.append(("/", _lookahead_exclusions(v)))
+        else:
+            rules.append((re.sub(r"/:[\w*+?]+.*$|/\(.*$|\*.*$", "", v) or "/", ()))
+    return rules or [("/", ())]
+
+
 def extract_file_routes(files: dict) -> list:
-    """파일 기반 라우팅: Next.js(app/·pages/)·Nuxt(pages/). middleware의 matcher에
-    걸리는 라우트는 가드를 `custom`(수동 확인)으로 표기한다."""
+    """파일 기반 라우팅: Next.js(app/·pages/)·Nuxt(pages/). Next middleware가 걸리는
+    라우트(화면·API)는 가드를 `custom`(수동 확인)으로 표기한다."""
     pkg_text = " ".join(v for k, v in files.items() if k.endswith("package.json"))
     has_next = bool(re.search(r'"next"\s*:', pkg_text)) or any(
         re.match(r"^(?:src/)?app/layout\.\w+$", k) for k in files)
@@ -826,22 +862,20 @@ def extract_file_routes(files: dict) -> list:
             label = "(API 핸들러" + (": " + "/".join(sorted(set(hm))) if hm else "") + ")"
             routes.append({"path": path or "/", "component": label, "guard": "public",
                            "source": fname, "name": ""})
-    # middleware.matcher → 보호 후보
+    # middleware → 보호 후보 (통과 조건은 정규식으로 확정할 수 없어 `custom`)
     for fname, src in files.items():
-        if re.match(r"^(?:.*?/)?(?:src/)?middleware\.(?:ts|js)$", fname) and routes:
-            mm = re.search(r"matcher\s*:\s*(\[[^\]]*\]|['\"][^'\"]*['\"])", src, re.S)
-            prefixes = []
-            if mm:
-                for _, v, _, _ in _scan_args(mm.group(1)):
-                    if v.startswith("/(") or v in ("/:path*", "/(.*)"):
-                        prefixes.append("/")
-                    else:
-                        prefixes.append(re.sub(r"/:[\w*+?]+.*$|/\(.*$|\*.*$", "", v) or "/")
-            for r in routes:
-                if r["component"].startswith("(API"):
-                    continue
-                if any(pf == "/" or r["path"] == pf or r["path"].startswith(pf + "/") for pf in prefixes):
-                    r["guard"] = _merge_guard(r["guard"], "custom")
+        mw = _MIDDLEWARE_RE.match(fname)
+        if not mw or not has_next:
+            continue
+        # Next는 app/·pages/ 옆의 middleware만 읽는다 (`src/store/middleware.ts` 같은 파일 제외)
+        root = re.sub(r"(^|/)src/$", r"\1", mw.group(1))
+        beside = re.compile(re.escape(root) + r"(?:src/)?(?:app|pages)/")
+        rules = _matcher_rules(src)
+        for r in routes:
+            if beside.match(r["source"]) and any(
+                    (pf == "/" or r["path"] == pf or r["path"].startswith(pf + "/"))
+                    and not r["path"].startswith(excluded) for pf, excluded in rules):
+                r["guard"] = _merge_guard(r["guard"], "custom")
     return routes
 
 
@@ -2325,8 +2359,11 @@ def build_facts_md(root, routes, comps, apis, consts, rules, trans, msgs, state,
           ]
     if api_routes:
         s += ["", "**서버 라우트 핸들러 (Next.js API)**", "",
-              md_table(["Path", "핸들러", "근거 파일"],
-                       [[r["path"], r["component"], f'`{r["source"]}`'] for r in api_routes])]
+              md_table(["Path", "핸들러", "보호", "근거 파일"],
+                       [[r["path"], r["component"],
+                         "—" if r["guard"] == "public" else guard_label(r["guard"]),
+                         f'`{r["source"]}`'] for r in api_routes]),
+              "", "> API 핸들러의 `—`는 middleware 적용 대상이 아니라는 뜻이다. 핸들러 안의 인증 코드는 보지 않는다."]
     s += ["", "> 가드(🔒) 판정은 `RequireAuth`/`*Guard`/`Private*`/`Protected*` 래퍼, `withAuth(...)` HOC, "
           "Vue `meta`(requiresAuth·role), 레이아웃 라우트 상속을 본다. `⚠️ 가드 코드 있음`은 "
           "`beforeEnter`/Next `middleware` 등 조건을 정규식으로 확정할 수 없는 경우 — 코드를 직접 확인할 것.",

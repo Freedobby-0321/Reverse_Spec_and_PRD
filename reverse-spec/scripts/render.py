@@ -62,6 +62,16 @@ def _make_url_fetcher():
     return _SafeFetcher()
 
 
+# 따옴표 안의 `>`까지 태그의 일부로 본다
+_HTML_TAG_RE = re.compile(r"""(<(?:[^<>"']|"[^"]*"|'[^']*')*>)""")
+
+
+def _add_path_breaks(html: str) -> str:
+    """화면 글자의 `/` 뒤에만 줄바꿈 지점을 넣는다 — 태그 속성(`href`)에 넣으면 링크가 깨진다."""
+    return "".join(part if i % 2 else re.sub(r"(?<!\s)/(?=\w)", "/<wbr>", part)
+                   for i, part in enumerate(_HTML_TAG_RE.split(html)))
+
+
 def _mark_long_cells(html: str) -> str:
     """공백 없는 긴 값(파일 경로·조건식)이 든 셀만 임의 위치 줄바꿈을 허용한다.
     전체 셀에 적용하면 `MSG-01` 같은 짧은 ID까지 글자 단위로 쪼개진다."""
@@ -74,8 +84,7 @@ def _mark_long_cells(html: str) -> str:
             tag, attrs, inner = m.group(1), m.group(2) or "", m.group(3)
             text = re.sub(r"<[^>]+>", " ", inner).strip()
             if any(len(tok) > 18 for tok in text.split()):
-                # 경로는 `/` 뒤에서 먼저 끊기도록 (태그의 `</…>`는 건드리지 않는다)
-                inner = re.sub(r"(?<![<\s])/(?=\w)", "/<wbr>", inner)
+                inner = _add_path_breaks(inner)  # 경로는 `/` 뒤에서 먼저 끊기도록
                 return f'<{tag}{attrs} class="wrap{wide}">{inner}</{tag}>'
             if len(text) <= 10:  # `MSG-01`, `기준 커밋` 같은 짧은 값은 글자 단위로 쪼개지 않는다
                 return f'<{tag}{attrs} class="short">{inner}</{tag}>'
