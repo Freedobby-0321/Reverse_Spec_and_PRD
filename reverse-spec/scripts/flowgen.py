@@ -35,6 +35,7 @@ import sys
 NODE_W, NODE_H = 168, 52
 GAP_X, GAP_Y = 72, 36
 PAD = 24
+MAX_ROWS = 8
 MAX_NODES = 60  # 과밀/거대 SVG 방지 — 초과 시 잘라내고 stderr에 경고
 
 GUARD_STYLE = {
@@ -71,7 +72,7 @@ def _wrap(text: str, size: float, max_w: float) -> list:
 
 
 def layout(nodes: list, edges: list, entries: list, gap_x: float = GAP_X) -> dict:
-    """진입점부터 최장 경로 깊이 = 컬럼. 컬럼 내 순서는 JSON 정의 순서."""
+    """진입점부터 최단 경로 깊이 = 컬럼. 컬럼 내 순서는 JSON 정의 순서."""
     ids = [n["id"] for n in nodes]
     out_edges = {}
     indeg = {i: 0 for i in ids}
@@ -82,18 +83,16 @@ def layout(nodes: list, edges: list, entries: list, gap_x: float = GAP_X) -> dic
     if not entries:
         entries = [i for i in ids if indeg[i] == 0] or ids[:1]
 
+    # 최단 경로 깊이(BFS) — 최장 경로를 쓰면 화면이 10개 남짓이어도 열이 늘어져
+    # A4에서 글자를 읽을 수 없었다(실코드 검증: 12화면이 8열).
     depth = {i: 0 for i in entries}
-    # 최장 경로 깊이 (사이클 방지 위해 노드 수만큼만 완화)
-    for _ in range(len(ids)):
-        changed = False
-        for e in edges:
-            if e["from"] in depth:
-                d = depth[e["from"]] + 1
-                if d > depth.get(e["to"], -1) and d < len(ids):
-                    depth[e["to"]] = d
-                    changed = True
-        if not changed:
-            break
+    queue = list(entries)
+    while queue:
+        cur = queue.pop(0)
+        for nxt in out_edges.get(cur, []):
+            if nxt in indeg and nxt not in depth:
+                depth[nxt] = depth[cur] + 1
+                queue.append(nxt)
     # 렌더링 검증 발견: 어떤 진입점으로도 도달 불가능한 고립 노드는 진입 흐름과 섞이면
     # '섬'인데 진입점처럼 보인다. 이전에는 흐름 오른쪽 먼 컬럼에 띄웠는데, 그러면 빈
     # 공간 때문에 전체 그림이 쪼그라들어 글자가 못 읽을 만큼 작아졌다(PDF로 확인) —
@@ -105,22 +104,29 @@ def layout(nodes: list, edges: list, entries: list, gap_x: float = GAP_X) -> dic
         if n["id"] in depth:
             cols.setdefault(depth[n["id"]], []).append(n["id"])
 
+    # 한 열이 너무 길면 나눈다
+    columns = [cols[c][i:i + MAX_ROWS] for c in sorted(cols) for i in range(0, len(cols[c]), MAX_ROWS)]
+
     pos = {}
     step_x = NODE_W + gap_x
-    for c, members in cols.items():
+    for c, members in enumerate(columns):
         for r, nid in enumerate(members):
             pos[nid] = (PAD + c * step_x, PAD + r * (NODE_H + GAP_Y))
-    main_cols = max(cols) + 1 if cols else 1
-    main_rows = max((len(m) for m in cols.values()), default=1)
+    main_cols = max(1, len(columns))
+    main_rows = max((len(m) for m in columns), default=1)
     width = PAD * 2 + main_cols * step_x - gap_x
     height = PAD * 2 + main_rows * (NODE_H + GAP_Y) - GAP_Y
     detached_y = None
     if detached:
+        # 떨어진 화면이 많아도 폭이 늘지 않게 여러 줄로 쌓는다
+        per_row = max(main_cols, 4)
         detached_y = height + 8 - PAD + 22          # 캡션 자리 22px
         for k, nid in enumerate(detached):
-            pos[nid] = (PAD + k * step_x, detached_y)
-        width = max(width, PAD * 2 + len(detached) * step_x - gap_x)
-        height = detached_y + NODE_H + PAD
+            row, col = divmod(k, per_row)
+            pos[nid] = (PAD + col * step_x, detached_y + row * (NODE_H + GAP_Y))
+        rows = (len(detached) - 1) // per_row + 1
+        width = max(width, PAD * 2 + min(len(detached), per_row) * step_x - gap_x)
+        height = detached_y + rows * (NODE_H + GAP_Y) - GAP_Y + PAD
     return {"pos": pos, "width": int(width), "height": int(height), "detached_y": detached_y}
 
 
@@ -203,20 +209,19 @@ def build_svg(data: dict) -> str:
         st = GUARD_STYLE.get(n.get("guard", "public"), GUARD_STYLE["public"])
         parts.append(f'<rect x="{x}" y="{y}" width="{NODE_W}" height="{NODE_H}" rx="8" '
                      f'fill="{st["fill"]}" stroke="{st["stroke"]}" stroke-width="1.6"/>')
-        label = esc(n["label"])
-        fs = 12.5
-        w = _tw(n["label"], fs)
-        if w > NODE_W - 16:                      # 긴 노드명은 글자 크기를 줄여 박스 안에 맞춘다
-            fs = max(9, round(fs * (NODE_W - 16) / w, 1))
-        cy = y + NODE_H / 2
+        head, sep, tail = n["label"].partition(" /")
+        lines = [head, "/" + tail] if sep and len(n["label"]) > 20 else [n["label"]]
         if st["badge"]:
-            parts.append(f'<text x="{x + NODE_W / 2}" y="{cy - 3}" font-size="{fs}" '
-                         f'font-weight="bold" fill="#22303c" text-anchor="middle">{label}</text>')
-            parts.append(f'<text x="{x + NODE_W / 2}" y="{cy + 14}" font-size="10" '
-                         f'fill="{st["stroke"]}" text-anchor="middle">{esc(st["badge"])}</text>')
-        else:
-            parts.append(f'<text x="{x + NODE_W / 2}" y="{cy + 4}" font-size="{fs}" '
-                         f'font-weight="bold" fill="#22303c" text-anchor="middle">{label}</text>')
+            lines.append(st["badge"])
+        cy = y + NODE_H / 2 - (len(lines) - 1) * 7 + 4
+        for i, line in enumerate(lines):
+            is_badge = st["badge"] and i == len(lines) - 1
+            size = 10 if is_badge else (12.5 if i == 0 else 11)
+            size = min(size, (NODE_W - 8) / max(1, len(line)) / 0.6)
+            color = st["stroke"] if is_badge else "#22303c"
+            weight = ' font-weight="bold"' if i == 0 else ""
+            parts.append(f'<text x="{x + NODE_W / 2}" y="{cy + i * 14}" font-size="{size:.1f}"{weight} '
+                         f'fill="{color}" text-anchor="middle">{esc(line)}</text>')
 
     if lay.get("detached_y") is not None:
         parts.append(f'<text x="{PAD}" y="{lay["detached_y"] - 8}" font-size="10" fill="#8a97a3">'
@@ -234,6 +239,7 @@ def main() -> int:
     data = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
     svg = build_svg(data)
     if args.output:
+        pathlib.Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(args.output).write_text(svg, encoding="utf-8")
         print(f"✅ SVG 생성 완료: {args.output}", file=sys.stderr)
     else:

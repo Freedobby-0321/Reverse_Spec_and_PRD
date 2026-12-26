@@ -178,8 +178,10 @@ Bash(pip3 install weasyprint *), Bash(pip3 install markdown *), Bash(pip3 instal
 
 **대형 코드베이스 분할 모드**
 
-- Step 0에서 소스 30개 초과 판정 시, 모듈 단위로 서브에이전트에 extract.py 실행을
-  위임(격리 컨텍스트, 사실 표만 회수) 후 병합. 공식 sub-agents/large-codebases 패턴.
+- Step 0에서 소스 30개 초과 판정 시, 코드 읽기·사실 표 대조를 모듈 단위로 서브에이전트에
+  위임(격리 컨텍스트, 정정 내용만 회수). 공식 sub-agents/large-codebases 패턴.
+- (2026-12-26 변경) 이전에는 extract.py를 모듈별로 실행해 병합했으나, 라우트·baseURL·
+  import 도달성이 폴더를 가로지르므로 추출은 대상 루트에 한 번만 실행한다.
 
 **문서 목차 확장**
 
@@ -204,7 +206,7 @@ Bash(pip3 install weasyprint *), Bash(pip3 install markdown *), Bash(pip3 instal
 | 항목 | 증명된 것 | 아직 증명 안 된 것 |
 |------|-----------|---------------------|
 | `extract.py` 결정성 | mock-shop(6파일)에서 2회 실행 SHA-256 동일 | **실전 코드베이스에서의 커버리지** — 정규식 기반이라 Next.js 파일 라우팅, Vue `<script setup>`, CSS-in-JS, 비표준 상태관리 패턴은 놓칠 수 있음 (`reference.md` 1-I) |
-| 분할 모드(대형 코드베이스) | SKILL.md에 절차로 명문화, 공식 sub-agents 패턴 근거 | **30개 초과 실제 프로젝트에서 실행된 적 없음** — 모듈 분할 기준, 병합 로직의 실전 판단 미검증 |
+| 분할 모드(대형 코드베이스) | SKILL.md에 절차로 명문화, 공식 sub-agents 패턴 근거 | **30개 초과 실제 프로젝트에서 실행된 적 없음** — 모듈 분할 기준, 서브에이전트 위임의 실전 판단 미검증 |
 | 전체 파이프라인(extract→flowgen→render) | 개별 스크립트 3종 각각 CLI로 직접 실행해 동작 확인 | **Claude Code가 SKILL.md를 읽고 실제로 이 순서를 트리거하는 end-to-end 실행은 미실행** — 스크립트는 맞아도 스킬 지침이 의도대로 유도하는지는 별개 |
 
 **권고**: 조직 표준 도구로 채택하기 전에, 실제 사내 코드베이스 1~2건에 그대로 실행해

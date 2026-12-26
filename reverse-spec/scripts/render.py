@@ -392,6 +392,39 @@ def _apply_badges(html_text: str) -> str:
     return "".join(parts)
 
 
+# 따옴표 안의 `>`까지 태그의 일부로 본다
+_HTML_TAG_RE = re.compile(r"""(<(?:[^<>"']|"[^"]*"|'[^']*')*>)""")
+
+
+def _add_path_breaks(html: str) -> str:
+    """화면 글자의 `/` 뒤에만 줄바꿈 지점을 넣는다 — 태그 속성(`href`)에 넣으면 링크가 깨진다."""
+    return "".join(part if i % 2 else re.sub(r"(?<!\s)/(?=\w)", "/<wbr>", part)
+                   for i, part in enumerate(_HTML_TAG_RE.split(html)))
+
+
+def _mark_long_cells(html: str) -> str:
+    """공백 없는 긴 값(파일 경로·조건식)이 든 셀만 임의 위치 줄바꿈을 허용한다.
+    전체 셀에 적용하면 `MSG-01` 같은 짧은 ID까지 글자 단위로 쪼개진다."""
+    def mark_table(table):
+        # 최소 너비의 합이 A4를 넘으면 표가 잘린다 — 열이 많을수록 줄이고 6열부터는 두지 않는다
+        columns = len(re.findall(r"<th\b", table.group(0)))
+        wide = {5: " narrow"}.get(columns, " roomy" if columns <= 4 else "")
+
+        def mark(m):
+            tag, attrs, inner = m.group(1), m.group(2) or "", m.group(3)
+            text = re.sub(r"<[^>]+>", " ", inner).strip()
+            if any(len(tok) > 18 for tok in text.split()):
+                inner = _add_path_breaks(inner)  # 경로는 `/` 뒤에서 먼저 끊기도록
+                return f'<{tag}{attrs} class="wrap{wide}">{inner}</{tag}>'
+            if len(text) <= 10:  # `MSG-01`, `기준 커밋` 같은 짧은 값은 글자 단위로 쪼개지 않는다
+                return f'<{tag}{attrs} class="short">{inner}</{tag}>'
+            return m.group(0)
+        marked = re.sub(r"<(td|th)(\s[^>]*)?>(.*?)</\1>", mark, table.group(0), flags=re.S)
+        # 6열부터는 좌우 여백이 본문 폭을 잡아먹어 표가 잘린다
+        return marked.replace("<table>", '<table class="dense">', 1) if columns >= 6 else marked
+    return re.sub(r"<table\b.*?</table>", mark_table, html, flags=re.S)
+
+
 def build_html(md_text: str, title: str, accent: str, lang: str = "ko") -> str:
     import markdown
     # 코드 리뷰 발견(자체 재검토): 이 함수는 본문(md_text)만 _sanitize_html_fragment로
@@ -414,6 +447,7 @@ def build_html(md_text: str, title: str, accent: str, lang: str = "ko") -> str:
     # 코드가 직접 쓰는 고정 문자열뿐이라 새 입력 경로를 만들지 않는다(accent/lang/title과
     # 달리 외부에서 값을 주입할 지점이 없음).
     body = _apply_badges(body)
+    body = _mark_long_cells(body)
     return f"""<!DOCTYPE html>
 <html lang="{lang_attr}">
 <head>
@@ -446,6 +480,11 @@ def build_html(md_text: str, title: str, accent: str, lang: str = "ko") -> str:
   h2, h3 {{ break-after: avoid; page-break-after: avoid; }}
   blockquote, pre, .toc {{ break-inside: avoid; page-break-inside: avoid; }}
   code {{ overflow-wrap: break-word; }}
+  td.wrap, th.wrap, td.wrap code, th.wrap code {{ overflow-wrap: anywhere; }}
+  td.roomy, th.roomy {{ min-width: 8em; }}
+  td.narrow, th.narrow {{ min-width: 6em; }}
+  td.short, th.short {{ white-space: nowrap; }}
+  table.dense td, table.dense th {{ padding-left: 5px; padding-right: 5px; }}
   tr:nth-child(even) td {{ background: #f5f7fa; }}
   code {{ background: #eef2f7; padding: 2px 5px; border-radius: 3px; font-size: 9.5pt; }}
   pre {{ background: #1e1e1e; color: #d4d4d4; padding: 14px; border-radius: 6px;
@@ -734,15 +773,30 @@ def main() -> int:
         print(f"⚠️  --name 값을 안전한 파일명으로 정규화함: {args.name!r} → {safe_name!r}",
               file=sys.stderr)
 
-    for fmt in formats:  # 같은 타임스탬프로 세트 생성 (예: _104205.pdf + _104205.html)
+    # 같은 타임스탬프로 세트 생성 (예: _104205.pdf + _104205.html).
+    # 한 형식이 실패해도 나머지(특히 HTML)는 계속 생성한다 — PDF 엔진(Pango 등)
+    # 문제로 HTML까지 못 만드는 일을 막는다. 실패가 있으면 종료코드 1.
+    failed = []
+    for fmt in formats:
         out_path = out_dir / f"{safe_name}_{ts}.{fmt}"
-        if fmt == "pdf":
-            render_pdf(md_text, out_path, args.title, args.accent, args.lang)
-        elif fmt == "docx":
-            render_docx(md_text, out_path, args.title)
-        else:
-            render_html(md_text, out_path, args.title, args.accent, args.lang)
+        try:
+            if fmt == "pdf":
+                render_pdf(md_text, out_path, args.title, args.accent, args.lang)
+            elif fmt == "docx":
+                render_docx(md_text, out_path, args.title)
+            else:
+                render_html(md_text, out_path, args.title, args.accent, args.lang)
+        except Exception as e:  # noqa: BLE001 — 형식별 실패를 격리하기 위해 의도적으로 광범위
+            failed.append(fmt)
+            print(f"❌ {fmt.upper()} 생성 실패: {type(e).__name__}: {e}", file=sys.stderr)
+            if fmt == "pdf":
+                print("   → PDF 엔진(weasyprint/Pango) 문제일 수 있음. "
+                      "`--format html` 또는 `--format docx,html` 로 대체하세요.",
+                      file=sys.stderr)
+            continue
         print(f"✅ {fmt.upper()} 생성 완료: {out_path}")
+    if failed:
+        return 1
     return 0
 
 

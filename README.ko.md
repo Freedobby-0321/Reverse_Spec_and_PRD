@@ -16,6 +16,23 @@
 
 ---
 
+## 설치 (Claude Code)
+
+Claude Code 안에서 실행한다.
+
+```
+/plugin marketplace add WindowHyun/Reverse_Spec_and_PRD
+/plugin install reverse-docs@windowhyun-skills
+```
+
+`/reverse-docs:reverse-spec <경로>` 또는 `/reverse-docs:reverse-prd <경로>` 로 호출하거나 말로
+요청한다. 업데이트는 `/plugin marketplace update windowhyun-skills` 후
+`/plugin update reverse-docs@windowhyun-skills` 를 실행하고 다시 시작한다. PDF를 만들려면
+[렌더링 의존성](#의존성-문서-렌더링용)도 필요하다. claude.ai·Claude Desktop은
+[ZIP 업로드](#3-claudeai--claude-desktop--zip-업로드)를 참고한다.
+
+---
+
 ## 여기서 "스킬"이란 (그리고 왜 이식 가능한가)
 
 각 스킬은 `SKILL.md` 지침 파일과 순수 로컬 Python 스크립트 3종으로 구성된다.
@@ -74,21 +91,21 @@ mkdir -p .claude/skills && cp -r reverse-prd reverse-spec .claude/skills/
 별도의 "Claude CLI" 제품은 없다. 터미널 도구는 **Claude Code**이고 `claude` 명령으로 실행한다.
 1번 절차를 그대로 사용한다. (Anthropic API SDK와 혼동하지 말 것.)
 
-### 3. Claude Desktop 앱 — ZIP 업로드
+### 3. claude.ai · Claude Desktop — ZIP 업로드
 
-Claude 채팅 앱은 커스텀 Skill을 지원하지만, 디스크 폴더가 아니라 **업로드** 방식이다.
+업로드용 스킬은 Claude Code보다 규칙이 엄격하다. 폴더를 직접 압축하지 말고 스크립트로 만든다.
 
 ```bash
-# macOS/Linux — 스킬 폴더를 zip으로 압축 (SKILL.md 포함되어야 함)
-cd reverse-prd && zip -r ../reverse-prd.zip . && cd ..
-# Windows (PowerShell)
-Compress-Archive -Path reverse-prd\* -DestinationPath reverse-prd.zip
+python3 tools/package.py
 ```
 
-앱에서 **설정 → Capabilities → Skills → Upload skill** 로 ZIP을 선택한다. 코드 실행이
-활성화된 유료 플랜이 필요하다. 데스크톱 ZIP 형식에서는 `name` 필드가 **필수**다(소문자
-영숫자·하이픈, 64자 이하, "claude"/"anthropic" 단어 포함 불가). MCP 서버를 추가하려면
-**설정 → Developer → Edit Config** (`claude_desktop_config.json`)를 사용한다.
+`dist/reverse-spec.zip`, `dist/reverse-prd.zip`이 생긴다. ZIP 최상위에 스킬 폴더가 있고, 안의
+`SKILL.md`에서는 Claude Code 전용 요소(`argument-hint`, `${CLAUDE_SKILL_DIR}`, `$ARGUMENTS`)를
+제거하거나 바꾼다.
+
+계정의 스킬 화면에서 ZIP을 올린다(작성 시점 기준 **Plugins → Add → Upload plugin** 또는
+**Customize → Skills → + → Upload a skill**). 코드 실행이 켜져 있어야 한다. 업로드한 스킬은
+대화에 올린 코드만 분석한다.
 문서: <https://support.claude.com/en/articles/12512180-use-skills-in-claude>
 
 ### 4. OpenAI Codex CLI — 커스텀 프롬프트 + 스크립트
@@ -182,7 +199,7 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 1. **Phase 1 — 파싱 (결정적):** `scripts/extract.py`가 사실을 추출 — 라우트, 컴포넌트,
    API, 상수, 규칙, 화면 전환, 사용자 노출 문구, 상태 사용처, 연동/트래킹, As-Is 스냅샷
    (규칙: [`reference.md`](reverse-prd/reference.md)). 같은 코드 → 항상 같은 사실.
-   소스 약 30개 초과 시 모듈로 나눠 서브에이전트가 병렬 추출.
+   추출은 항상 대상 루트에 한 번 실행하고, 소스 약 30개 초과 시 읽기·대조만 모듈로 나눈다(가능하면 서브에이전트).
 2. **Phase 2 — 해석 (LLM):** 화면 흐름 / 목적 / 정책·요구사항 추론 —
    추출된 사실 표만을 근거로 수행.
 3. **Phase 3 — 구성:** 정책서 또는 PRD 목차에 배치. `scripts/flowgen.py`가
@@ -204,6 +221,7 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 
 ```
 .
+├── .claude-plugin/          # `/plugin install`용 플러그인·마켓플레이스 매니페스트
 ├── reverse-spec/            # 역기획 정책서 스킬
 │   ├── SKILL.md
 │   ├── reference.md         # 공통 코드 파싱 규칙
@@ -215,9 +233,11 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 ├── docs/
 │   └── skill-mcp-review.md  # 공식 문서 기반 Skill/MCP 준수 리뷰
 ├── tools/
-│   └── check-sync.sh        # 공유 파일 사본 일치 검증 스크립트 (CI에서도 실행)
+│   ├── check-sync.sh        # 공유 파일 사본 일치 검증 스크립트 (CI에서도 실행)
+│   └── package.py           # 업로드용 ZIP을 dist/에 생성
 ├── .github/workflows/
 │   └── check-sync.yml       # CI: push/PR마다 공유 파일 동기화 + py_compile 검증
+├── tests/                   # 회귀 테스트 + React/Vue/Next 픽스처 (python3 -m unittest discover -s tests)
 └── examples/
     ├── mock-shop/           # 데모용 목 e-커머스 앱 (React Router)
     ├── ai-support-bot/      # 데모용 AI 챗봇 앱 (openai SDK) — AI/LLM 감지(1-K) 검증용
@@ -236,12 +256,23 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 
 ## 현재 검증 상태
 
-`extract.py`의 결정성은 동봉된 예제(mock-shop, ai-support-bot — 해시 검증)에서만 증명되었다. 정규식
-기반이라 Next.js/Nuxt 파일 기반 라우팅, Vue `<script setup>`, CSS-in-JS, 비표준 상태관리
-패턴은 놓칠 수 있다 — `reference.md` 1-I의 "추출 통계가 비정상적으로 낮을 때" 경고 절차
-참조. 대형 코드베이스 분할 모드는 절차로만 작성되었고 실제 30개 초과 프로젝트에서
-실행해본 적은 없다. 실제 코드베이스에 돌려보고 추출 통계가 합리적인지 먼저 확인한 뒤,
-초안 이상의 용도로 신뢰하기 바란다.
+`extract.py`는 `tests/`의 회귀 테스트(`python3 -m unittest discover -s tests -v`, stdlib만 사용,
+PDF 테스트는 `weasyprint` 필요)로 검증한다. 공개 프로젝트에도 돌려 코드와 대조했다.
+
+| 대상 | 대조 결과 | 주의 |
+|---|---|---|
+| React 커뮤니티 앱 (소스 약 40개) | 라우트 12/12 · alert/confirm 22/22 · API 24건 중 23건의 메서드·경로 일치(남은 1건은 OAuth 리다이렉트로 전환 표에 있음) | **이 프로젝트를 보며 파서를 고쳤으므로 일반화 정확도가 아니다** |
+| 바닐라 JS + Firestore 앱 | toast/alert/confirm/prompt 리터럴 44/44 | SDK 데이터 접근은 API 표에 없음(경고만). 비밀값 노출 등 결함이 여기서 추가로 발견돼 고침 |
+| Rust·Kotlin 저장소 | 지원 범위 밖 경고 출력 | 분석하지 않음 |
+
+규칙 표의 유형·효과와 문구의 노출 조건은 정확도를 채점하지 않았다. 사실 표는 '확정 사실'이
+아니라 **'사실 후보'** 이며, `SKILL.md`의 '사실 표 대조' 절차를 거쳐 산출물에 넣는다. Vue·Next.js는
+픽스처로만 검증했고, 대형 코드베이스 분할 모드의 서브에이전트 위임은 절차로만 작성돼 실행해본 적이 없다.
+`reference.md` 1-I 참조.
+
+## 라이선스
+
+[MIT](LICENSE)
 
 ## 참고
 

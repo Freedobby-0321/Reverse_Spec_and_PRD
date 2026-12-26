@@ -17,6 +17,23 @@ codebase to get a **PRD (why/what) + policy spec (how)** set.
 
 ---
 
+## Install (Claude Code)
+
+Run these inside Claude Code:
+
+```
+/plugin marketplace add WindowHyun/Reverse_Spec_and_PRD
+/plugin install reverse-docs@windowhyun-skills
+```
+
+Then call `/reverse-docs:reverse-spec <path>` or `/reverse-docs:reverse-prd <path>`, or just ask
+in plain words. To update later, run `/plugin marketplace update windowhyun-skills`, then
+`/plugin update reverse-docs@windowhyun-skills` and restart. PDF output also needs the
+[rendering dependencies](#dependencies-for-document-rendering). For claude.ai or Claude Desktop,
+see [ZIP upload](#3-claudeai--claude-desktop--upload-as-a-zip).
+
+---
+
 ## What a "skill" is here (and why it's portable)
 
 Each skill is a `SKILL.md` instructions file plus three plain local Python scripts:
@@ -75,22 +92,22 @@ Docs: <https://code.claude.com/docs/en/skills>
 There is no separate "Claude CLI" product: the terminal tool is **Claude Code**, run via the
 `claude` command. Use the section 1 steps. (Don't confuse it with the Anthropic API SDK.)
 
-### 3. Claude Desktop app — upload as a ZIP
+### 3. claude.ai · Claude Desktop — upload as a ZIP
 
-The Claude chat app supports custom Skills, but via **upload**, not a folder on disk:
+Uploaded skills have stricter rules than Claude Code skills, so build the ZIPs with the script
+instead of compressing the folders by hand:
 
 ```bash
-# macOS/Linux — zip the skill folder (it must contain SKILL.md)
-cd reverse-prd && zip -r ../reverse-prd.zip . && cd ..
-# Windows (PowerShell)
-Compress-Archive -Path reverse-prd\* -DestinationPath reverse-prd.zip
+python3 tools/package.py
 ```
 
-Then in the app: **Settings → Capabilities → Skills → Upload skill**, and select the ZIP.
-Requires a paid plan with code execution enabled. Note: in the desktop ZIP form the `name`
-field is **required** (lowercase letters/numbers/hyphens, ≤64 chars, and it may not contain the
-words "claude" or "anthropic"). To add MCP servers instead, use **Settings → Developer → Edit
-Config** (`claude_desktop_config.json`).
+It writes `dist/reverse-spec.zip` and `dist/reverse-prd.zip`. Each has the skill folder at the top
+level, and its `SKILL.md` has the Claude Code-only parts (`argument-hint`, `${CLAUDE_SKILL_DIR}`,
+`$ARGUMENTS`) removed or replaced.
+
+Upload a ZIP from the Skills area of your account (at the time of writing, **Plugins → Add →
+Upload plugin**, or **Customize → Skills → + → Upload a skill**). Code execution must be enabled.
+The uploaded skill analyzes only the code you give it in the conversation.
 Docs: <https://support.claude.com/en/articles/12512180-use-skills-in-claude>
 
 ### 4. OpenAI Codex CLI — custom prompt + helper script
@@ -186,7 +203,8 @@ swaps the PDF for Word.
    components, API calls, constants, rules, transitions, user-facing strings, state usage,
    integrations/tracking, and an as-is snapshot (rules in
    [`reference.md`](reverse-prd/reference.md)). Same code → same facts, every run.
-   Codebases over ~30 source files are split into modules and extracted via subagents.
+   Extraction always runs once on the target root; for codebases over ~30 source files, reading
+   and fact-checking are split by module (via subagents when available).
 2. **Phase 2 — Interpret (LLM):** infer flow / purpose / policy or requirements —
    grounded strictly in the extracted fact tables.
 3. **Phase 3 — Compose:** lay content into the policy-spec or PRD outline;
@@ -209,6 +227,7 @@ Static analysis is honest about its limits:
 
 ```
 .
+├── .claude-plugin/          # plugin and marketplace manifests for `/plugin install`
 ├── reverse-spec/            # reverse policy-spec skill
 │   ├── SKILL.md
 │   ├── reference.md         # shared code-parsing rules
@@ -220,9 +239,11 @@ Static analysis is honest about its limits:
 ├── docs/
 │   └── skill-mcp-review.md  # official-docs-based Skill/MCP compliance review
 ├── tools/
-│   └── check-sync.sh        # verifies the shared-file copies are identical (also run in CI)
+│   ├── check-sync.sh        # verifies the shared-file copies are identical (also run in CI)
+│   └── package.py           # builds the upload ZIPs into dist/
 ├── .github/workflows/
 │   └── check-sync.yml       # CI: shared-file sync + py_compile on every push/PR
+├── tests/                   # regression tests + React/Vue/Next fixtures (python3 -m unittest discover -s tests)
 └── examples/
     ├── mock-shop/           # demo mock e-commerce app (React Router)
     ├── ai-support-bot/      # demo AI chatbot app (openai SDK) — exercises AI/LLM detection (1-K)
@@ -242,12 +263,26 @@ Static analysis is honest about its limits:
 
 ## Current validation status
 
-`extract.py`'s determinism is proven only on the bundled examples (mock-shop and ai-support-bot,
-hash-verified across runs). It's regex-based, so file-based routing (Next.js/Nuxt), Vue `<script setup>`,
-CSS-in-JS, and non-standard state patterns may be missed — see `reference.md` §1-I for the
-built-in low-fact-count warning. The large-codebase split mode is written as a procedure but
-hasn't been exercised on a real 30+ file project yet. Try it on your own codebase and sanity-check
-the extraction stats before relying on it for anything beyond a first draft.
+`extract.py` is covered by the regression tests in `tests/` (`python3 -m unittest discover -s tests -v`,
+stdlib only; the PDF test needs `weasyprint`). It has also been run on public projects and
+checked against their code.
+
+| Target | Result | Caveat |
+|---|---|---|
+| React community app (~40 source files) | routes 12/12 · alert/confirm 22/22 · method and path match for 23 of 24 APIs (the other one is an OAuth redirect, listed under transitions) | **The parser was fixed while looking at this project, so this is not a measure of general accuracy** |
+| Vanilla JS + Firestore app | 44/44 literal toast/alert/confirm/prompt strings | SDK data access is not in the API table (warning only). Further defects, including printed secret values, were found here and fixed |
+| Rust and Kotlin repositories | "outside supported scope" warning | Not analyzed |
+
+The kind/effect columns of the rule table and the trigger conditions of messages have not been
+scored. Treat the fact tables as *candidates*, not facts, and follow the fact-check step in
+`SKILL.md` before putting them in a deliverable. Vue and Next.js are verified on fixtures only,
+and the subagent delegation in the large-codebase split mode is written as a procedure but has
+never been run. See
+`reference.md` 1-I.
+
+## License
+
+[MIT](LICENSE)
 
 ## See also
 

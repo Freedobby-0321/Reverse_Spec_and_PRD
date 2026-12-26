@@ -1,0 +1,10 @@
+{
+  "name": "reverse-docs",
+  "description": "프론트엔드 코드를 분석해 역기획 정책서(reverse-spec)와 PRD(reverse-prd)를 만든다.",
+  "author": { "name": "WindowHyun" },
+  "license": "MIT",
+  "homepage": "https://github.com/WindowHyun/Reverse_Spec_and_PRD",
+  "repository": "https://github.com/WindowHyun/Reverse_Spec_and_PRD",
+  "keywords": ["reverse-engineering", "prd", "policy-spec", "documentation"],
+  "skills": ["./reverse-spec", "./reverse-prd"]
+}
