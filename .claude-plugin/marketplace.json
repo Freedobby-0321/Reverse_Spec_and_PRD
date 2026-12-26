@@ -1,0 +1,12 @@
+{
+  "name": "windowhyun-skills",
+  "description": "코드 역기획 문서 생성 스킬",
+  "owner": { "name": "WindowHyun" },
+  "plugins": [
+    {
+      "name": "reverse-docs",
+      "source": "./",
+      "description": "프론트엔드 코드를 분석해 역기획 정책서와 PRD를 만든다."
+    }
+  ]
+}

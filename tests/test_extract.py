@@ -8,10 +8,12 @@
 """
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "reverse-prd" / "scripts"
@@ -228,6 +230,36 @@ class NextFileRouting(unittest.TestCase):
     def test_push_with_custom_variable_name(self):
         self.assertIn(("app/cart/page.tsx", "/checkout"),
                       {(t["source"], t["target"]) for t in self.f["trans"]})
+
+
+class Distribution(unittest.TestCase):
+    """설치·업로드가 깨지면 스크립트가 아무리 맞아도 쓸 수 없다."""
+    def test_plugin_manifests_point_at_real_skills(self):
+        plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(market["plugins"][0]["name"], plugin["name"])
+        for path in plugin["skills"]:
+            self.assertTrue((ROOT / path / "SKILL.md").is_file(), path)
+
+    def test_upload_zips_follow_claude_ai_rules(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, str(ROOT / "tools" / "package.py"), d],
+                           capture_output=True, check=True)
+            for skill in ("reverse-spec", "reverse-prd"):
+                with zipfile.ZipFile(pathlib.Path(d) / f"{skill}.zip") as z:
+                    names = z.namelist()
+                    md = z.read(f"{skill}/SKILL.md").decode("utf-8")
+                # 최상위는 스킬 폴더 하나, 실행에 필요한 파일은 모두 포함
+                self.assertEqual({n.split("/")[0] for n in names}, {skill})
+                for f in ("reference.md", "scripts/extract.py", "scripts/flowgen.py", "scripts/render.py"):
+                    self.assertIn(f"{skill}/{f}", names)
+                self.assertFalse([n for n in names if "__pycache__" in n])
+                front = md.split("---\n")[1]
+                self.assertEqual(set(re.findall(r"^([A-Za-z][\w-]*):", front, re.M)),
+                                 {"name", "description", "allowed-tools"})
+                self.assertIn("Bash(python3 */scripts/extract.py *)", front)
+                self.assertNotIn("${CLAUDE_SKILL_DIR}", md)
+                self.assertNotIn("$ARGUMENTS", md)
 
 
 class NextMiddleware(unittest.TestCase):
