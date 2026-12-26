@@ -42,7 +42,7 @@
    HOC(`withAuth(Page)`), `role`/`roles`/`allowedRoles` 속성, Vue `meta`(requiresAuth·role),
    레이아웃 라우트 가드의 자식 상속
 ⚙️ Next.js app/·pages/ 파일 기반 라우팅, Nuxt pages/ (동적 세그먼트·라우트 그룹·API 핸들러)
-⚙️ Next.js middleware `matcher`에 걸리는 라우트, Vue `beforeEnter` → `⚠️ 가드 코드 있음`
+⚙️ Next.js middleware가 걸리는 화면·API(`matcher`가 없으면 전체), Vue `beforeEnter` → `⚠️ 가드 코드 있음`
    (조건 자체는 확정 불가 — ✍️ LLM이 코드를 직접 읽어 판정)
 ✍️ <nav> 내부 메뉴 구조, 앵커 #섹션ID (단일 페이지)
 

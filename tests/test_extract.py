@@ -20,6 +20,13 @@ sys.path.insert(0, str(SCRIPTS))
 import extract as x  # noqa: E402
 import render  # noqa: E402
 
+try:
+    import markdown  # noqa: F401  렌더링 전용 선택 의존성
+    HAS_MARKDOWN = True
+except ImportError:
+    HAS_MARKDOWN = False
+needs_markdown = unittest.skipUnless(HAS_MARKDOWN, "markdown 미설치 — 렌더 검증 생략")
+
 
 def facts(name):
     files = x.read_sources(FIX / name)
@@ -221,6 +228,62 @@ class NextFileRouting(unittest.TestCase):
     def test_push_with_custom_variable_name(self):
         self.assertIn(("app/cart/page.tsx", "/checkout"),
                       {(t["source"], t["target"]) for t in self.f["trans"]})
+
+
+class NextMiddleware(unittest.TestCase):
+    """middleware가 걸리는 화면·API가 '공개'로 적히면 보호 정책이 빠진 문서가 된다."""
+    APP = {"package.json": '{"dependencies": {"next": "14"}}',
+           "app/dashboard/page.tsx": "export default function Dashboard() { return <div/> }",
+           "app/login/page.tsx": "export default function Login() { return <div/> }",
+           "app/api/users/route.ts": "export async function GET() { return Response.json({}) }"}
+    MW = "export function middleware(req) { if (!req.cookies.get('t')) return Response.redirect(req.url) }\n"
+
+    def project(self, extra):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        for name, src in {**self.APP, **extra}.items():
+            f = pathlib.Path(d.name) / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(src, encoding="utf-8")
+        return pathlib.Path(d.name)
+
+    def guards(self, extra):
+        files = x.read_sources(self.project(extra))
+        return {r["path"]: r["guard"] for r in x.extract_routes(files)}
+
+    def matched(self, matcher):
+        g = self.guards({"middleware.ts": self.MW + "export const config = { matcher: %s }\n" % matcher})
+        return {path for path, guard in g.items() if guard == "custom"}
+
+    def test_without_matcher_every_route_needs_manual_check(self):
+        g = self.guards({"middleware.ts": self.MW})
+        self.assertEqual(set(g.values()), {"custom"}, g)
+
+    def test_unreadable_matcher_counts_as_all_routes(self):
+        self.assertEqual(self.matched("PROTECTED"), {"/dashboard", "/login", "/api/users"})
+
+    def test_api_matcher_marks_api_handlers(self):
+        self.assertEqual(self.matched("['/dashboard/:path*', '/api/:path*']"), {"/dashboard", "/api/users"})
+
+    def test_negative_lookahead_excludes_paths(self):
+        self.assertEqual(self.matched("['/((?!api|login|_next/static|favicon.ico).*)']"), {"/dashboard"})
+
+    def test_redux_middleware_is_not_next_middleware(self):
+        g = self.guards({"src/store/middleware.ts": "export const logger = () => (n) => (a) => n(a)\n"})
+        self.assertEqual(set(g.values()), {"public"}, g)
+
+    def test_monorepo_middleware_applies_to_its_own_app_only(self):
+        other = "export default function Home() { return <div/> }"
+        g = self.guards({"apps/web/src/middleware.ts": self.MW, "apps/web/src/app/me/page.tsx": other})
+        self.assertEqual((g["/me"], g["/dashboard"]), ("custom", "public"), g)
+
+    def test_api_table_shows_middleware_guard(self):
+        root = self.project({"middleware.ts": self.MW})
+        out = root / "facts.md"
+        subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), str(root), "--output", str(out)],
+                       capture_output=True, check=True)
+        row = next(l for l in out.read_text(encoding="utf-8").splitlines() if l.startswith("| /api/users |"))
+        self.assertIn("수동 확인", row)
 
 
 class CommentStripper(unittest.TestCase):
@@ -520,6 +583,7 @@ class FlowLayout(unittest.TestCase):
 
 
 class Render(unittest.TestCase):
+    @needs_markdown
     def test_long_paths_stay_inside_the_pdf_page(self):
         try:
             from weasyprint import HTML
@@ -541,6 +605,7 @@ class Render(unittest.TestCase):
                     if getattr(box, "element_tag", None) == "table" and hasattr(box, "position_x"):
                         self.assertLessEqual(box.position_x + box.width, page.width - 40, header)
 
+    @needs_markdown
     def test_html_and_pdf_both_generated(self):
         with tempfile.TemporaryDirectory() as d:
             md = pathlib.Path(d) / "b.md"
@@ -557,6 +622,7 @@ class Render(unittest.TestCase):
             self.assertIn(".pdf", names, r.stderr)
             self.assertEqual(r.returncode, 0, r.stderr)
 
+    @needs_markdown
     def test_pdf_failure_does_not_block_html(self):
         with tempfile.TemporaryDirectory() as d:
             md = pathlib.Path(d) / "b.md"
@@ -571,6 +637,13 @@ class Render(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertTrue(any(p.suffix == ".html" for p in pathlib.Path(d).iterdir()))
             self.assertIn("PDF 생성 실패", r.stderr)
+
+    @needs_markdown
+    def test_wrap_points_do_not_break_link_addresses(self):
+        url = "https://example.test/very/long/path/here"
+        html = render.build_html(f"| a |\n|---|\n| [{url}]({url}) |", "t", "#000")
+        self.assertIn(f'href="{url}"', html)
+        self.assertIn("/<wbr>long", html)  # 화면 글자에는 줄바꿈 지점이 남는다
 
     def test_file_scheme_is_blocked(self):
         with self.assertRaises(ValueError):
