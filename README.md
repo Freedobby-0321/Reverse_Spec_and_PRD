@@ -186,7 +186,8 @@ swaps the PDF for Word.
    components, API calls, constants, rules, transitions, user-facing strings, state usage,
    integrations/tracking, and an as-is snapshot (rules in
    [`reference.md`](reverse-prd/reference.md)). Same code → same facts, every run.
-   Codebases over ~30 source files are split into modules and extracted via subagents.
+   Extraction always runs once on the target root; for codebases over ~30 source files, reading
+   and fact-checking are split by module (via subagents when available).
 2. **Phase 2 — Interpret (LLM):** infer flow / purpose / policy or requirements —
    grounded strictly in the extracted fact tables.
 3. **Phase 3 — Compose:** lay content into the policy-spec or PRD outline;
@@ -250,7 +251,8 @@ checked against their code.
 The kind/effect columns of the rule table and the trigger conditions of messages have not been
 scored. Treat the fact tables as *candidates*, not facts, and follow the fact-check step in
 `SKILL.md` before putting them in a deliverable. Vue and Next.js are verified on fixtures only,
-and the large-codebase split mode is written as a procedure but has never been run. See
+and the subagent delegation in the large-codebase split mode is written as a procedure but has
+never been run. See
 `reference.md` 1-I.
 
 ## See also
