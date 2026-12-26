@@ -510,6 +510,9 @@ class RealWorldCommunityApp(unittest.TestCase):
                              capture_output=True, text=True).stdout
         row = next(l for l in out.splitlines() if "옛 화면 안내입니다." in l)
         self.assertIn("미사용 추정", row)
+        self.assertIn("## 1-K. AI/LLM 연동 감지", out)
+        section = out.split("## 1-L. 진입점에서 도달하지 않는 파일")[1]
+        self.assertIn("`src/legacy/OldList.jsx`", section)
 
 
 class SecretsNeverPrinted(unittest.TestCase):
@@ -615,6 +618,42 @@ class FlowLayout(unittest.TestCase):
         self.assertLess(w / h, 3)
 
 
+class MergedFromMain(unittest.TestCase):
+    """main 브랜치에서 가져온 동작: AI 연동 감지, 크기 상한, 적대적 입력, HTML 정화."""
+
+    def test_ai_signals_in_the_example_app(self):
+        out = subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), str(ROOT / "examples" / "ai-support-bot")],
+                             capture_output=True, text=True, check=True).stdout
+        section = out.split("## 1-K. AI/LLM 연동 감지")[1]
+        for found in ("`openai`", "`gpt-4o-mini`", "`src/prompts/systemPrompt.ts`", "`src/evals/chatbot.eval.ts`"):
+            self.assertIn(found, section)
+
+    def test_oversized_single_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            big = pathlib.Path(d) / "big.js"
+            big.write_text("a" * (x.MAX_FILE_BYTES + 1), encoding="utf-8")
+            done = subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), str(big)],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 1)
+
+    def test_repeated_unclosed_prefixes_finish_quickly(self):
+        """닫히지 않는 괄호가 반복되면 이차식으로 느려져 멈춘 것처럼 보였다(수정 전 20초 초과)."""
+        units = ("<Route ", "<Route path={", "fetch(", "if (", "disabled={", "min={1} ",
+                 "axios.get(", "alert(", "export default ")
+        for unit in units:
+            with tempfile.TemporaryDirectory() as d:
+                (pathlib.Path(d) / "a.jsx").write_text(unit * 4000, encoding="utf-8")
+                subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), d],
+                               capture_output=True, timeout=15, check=True)
+
+    @needs_markdown
+    def test_scripts_and_event_handlers_are_stripped(self):
+        out = render.build_html('<script>alert(1)</script>\n\n<img src="x" onerror="alert(2)">\n\n'
+                                '<a href="javascript:alert(3)">go</a>', "t", "#000")
+        for bad in ("<script", "onerror", 'href="javascript:'):
+            self.assertNotIn(bad, out)
+
+
 class Render(unittest.TestCase):
     @needs_markdown
     def test_long_paths_stay_inside_the_pdf_page(self):
@@ -678,10 +717,12 @@ class Render(unittest.TestCase):
         self.assertIn(f'href="{url}"', html)
         self.assertIn("/<wbr>long", html)  # 화면 글자에는 줄바꿈 지점이 남는다
 
-    def test_file_scheme_is_blocked(self):
-        with self.assertRaises(ValueError):
-            render._block_local_files("file:///etc/passwd")
-        render._block_local_files("https://example.com/font.css")
+    def test_only_font_hosts_are_fetched(self):
+        for url in ("file:///etc/passwd", "http://169.254.169.254/latest/", "https://example.com/font.css",
+                    "http://fonts.googleapis.com/css"):
+            with self.assertRaises(ValueError, msg=url):
+                render._check_pdf_fetch_url(url)
+        render._check_pdf_fetch_url("https://fonts.googleapis.com/css2?family=Noto+Sans+KR")
 
 
 if __name__ == "__main__":

@@ -15,10 +15,11 @@ reference.md의 1-A~1-H 추출 규칙을 파서(정규식 + 경량 스캐너)로
   python extract.py <대상경로> --output facts.md [--emit-flow flow.json]
 
 출력:
-  facts.md   : 1-A~1-H, 1-J, 1-K 사실 후보 표 (Markdown) — 코드와 대조한 뒤 문서에 싣는다
+  facts.md   : 1-A~1-H, 1-J~1-L 사실 후보 표 (Markdown) — 코드와 대조한 뒤 문서에 싣는다
   flow.json  : (선택) flowgen.py 입력용 흐름도 스켈레톤 — LLM이 라벨/점선 보강 후 사용
 """
 import argparse
+import functools
 import json
 import pathlib
 import posixpath
@@ -107,6 +108,37 @@ TRACKING_PATTERNS = [
     (r"\b(?:track|logEvent|trackEvent)\(\s*['\"]([^'\"]+)['\"]", "custom"),
 ]
 
+# AI PRD 체크리스트(완료기준 허용오차·품질지표·모델변경 재검증·eval 기반 검증) 중,
+# 코드에서 직접 증거를 뽑을 수 있는 항목만 1-K로 반영한다: SDK 의존성·모델ID
+# 리터럴·프롬프트/평가 관련 파일 "존재 여부"만. 허용오차·품질지표 같은 값은
+# 코드에 적혀있지 않은 인간 판단값이므로 절대 추정하지 않는다 — 감지되면
+# reverse-prd SKILL.md가 "PM 재정의 필요" 교차검증 항목으로만 안내한다.
+AI_SDK_DEPS = {
+    "openai", "@anthropic-ai/sdk", "langchain", "llamaindex",
+    "@google/generative-ai", "@google-cloud/vertexai", "cohere-ai",
+    "replicate", "@huggingface/inference", "mistralai", "groq-sdk",
+    "ai", "ollama", "@xenova/transformers", "@azure/openai",
+}
+AI_SDK_DEP_PREFIXES = ("@langchain/",)
+
+# 알려진 모델 패밀리 접두사만 매칭 — 목록에 없는 벤더/신규 모델은 놓칠 수 있다
+# (reference.md 1-I에 한계로 명시). 코드 문자열에 실제로 등장한 리터럴만
+# 그대로 보고하고 의미를 해석하지 않는다.
+_MODEL_ID_PATTERNS = [
+    (r"\bgpt-(?:3\.5|4o?|4\.1|5)(?:-[a-z0-9.\-]+)?\b", "OpenAI"),
+    (r"\btext-embedding-(?:ada|3)[a-z0-9.\-]*\b", "OpenAI"),
+    (r"\bclaude-(?:3|3-5|3\.5|4|5)(?:-[a-z0-9.\-]+)?\b", "Anthropic"),
+    (r"\bgemini-(?:1\.0|1\.5|2\.0|2\.5)(?:-[a-z0-9.\-]+)?\b", "Google"),
+    (r"\bllama-?[23](?:\.[0-9])?(?:-[a-z0-9.\-]+)?\b", "Meta"),
+    (r"\bmistral-(?:tiny|small|medium|large)(?:-[a-z0-9.\-]+)?\b", "Mistral"),
+]
+
+# 파일명 패턴 매칭만 수행 — 내용은 읽지 않으므로 실제 용도는 보증하지 않는다
+# (예: PromptInput.tsx 같은 평범한 컴포넌트명은 경계 조건상 매칭되지 않는다).
+_PROMPT_FILENAME = re.compile(r"(?i)(^|[_\-./])prompts?([_\-./]|$)")
+_EVAL_FILENAME = re.compile(r"(?i)(^|[_\-./])(eval|evals|golden|benchmark)([_\-./]|$)")
+
+
 _HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 _API_ANNOTATION = re.compile(r"^//\s*(?:GET|POST|PUT|PATCH|DELETE)\s+/\S+")
 _METHODS = "get|post|put|patch|delete"
@@ -133,22 +165,37 @@ def _str_lit_at(src: str, i: int):
     return None, i + 1
 
 
+@functools.lru_cache(maxsize=64)
+def _match_table(src: str, open_ch: str, close_ch: str) -> dict:
+    """{여는 괄호 위치: 닫는 괄호 위치 또는 -1}. _find_matching이 훑으며 채운다."""
+    return {}
+
+
 def _find_matching(src: str, open_idx: int, open_ch: str, close_ch: str) -> int:
     """open_idx의 여는 괄호에 대응하는 닫는 괄호 인덱스를 중첩까지 셈해 찾는다.
-    문자열 리터럴 안의 괄호는 세지 않는다(예: `if (s === ")")`)."""
-    depth, i, n = 0, open_idx, len(src)
+    문자열 리터럴 안의 괄호는 세지 않는다(예: `if (s === ")")`).
+
+    한 번 훑으며 만난 모든 괄호의 짝을 기억한다 — 닫히지 않는 괄호가 반복되는
+    입력에서 호출마다 파일 끝까지 다시 훑어 멈춘 것처럼 보였다."""
+    table = _match_table(src, open_ch, close_ch)
+    if open_idx in table:
+        return table[open_idx]
+    stack, i, n = [], open_idx, len(src)
     while i < n:
         c = src[i]
         if c in "'\"`":
             _, i = _str_lit_at(src, i)
             continue
         if c == open_ch:
-            depth += 1
-        elif c == close_ch:
-            depth -= 1
-            if depth == 0:
-                return i
+            stack.append(i)
+        elif c == close_ch and stack:
+            table[stack.pop()] = i
+            if not stack:
+                return table[open_idx]
         i += 1
+    for pos in stack:
+        table[pos] = -1
+    table[open_idx] = -1
     return -1
 
 
@@ -275,6 +322,7 @@ def read_sources(root: pathlib.Path) -> dict:
         if p.suffix in SRC_EXT or p.name == "package.json":
             try:
                 if p.stat().st_size > MAX_FILE_BYTES:
+                    print(f"⚠️  건너뜀(파일 크기 {p.stat().st_size:,}B > 상한): {p}", file=sys.stderr)
                     continue
                 text = p.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
@@ -310,6 +358,8 @@ def load_i18n(root: pathlib.Path) -> dict:
 
     for p in (ko or cands):
         try:
+            if p.stat().st_size > MAX_FILE_BYTES:
+                continue
             flat("", json.loads(p.read_text(encoding="utf-8")))
         except (ValueError, OSError):
             continue
@@ -319,7 +369,7 @@ def load_i18n(root: pathlib.Path) -> dict:
 # ── import 해석 ──────────────────────────────────────────────
 
 _IMPORT_RE = re.compile(
-    r"""(?<![\w$.])(?:import|export)\s+(?:type\s+)?([\w$*{}\s,]+?)\s+from\s*['"]([^'"\n]+)['"]|"""
+    r"""(?<![\w$.])(?:import|export)\s+(?:type\s+)?([\w$*{}\s,]{1,2000}?)\s+from\s*['"]([^'"\n]+)['"]|"""
     r"""(?<![\w$.])import\s*['"]([^'"\n]+)['"]|"""
     r"""(?<![\w$.])(?:import|require)\(\s*['"]([^'"\n]+)['"]|"""
     r"""\bnew\s+URL\(\s*['"](\.[^'"\n]+)['"]\s*,\s*import\.meta""")
@@ -1001,20 +1051,20 @@ def _split_top(expr: str, seps: str) -> list:
 
 def _read_expr(src: str, i: int) -> str:
     """src[i]부터 최상위 `,` `;` 개행 또는 닫는 괄호 전까지의 식."""
-    depth, j, n = 0, i, len(src)
+    j, n = i, len(src)
     while j < n:
         c = src[j]
         if c in "'\"`":
             _, j = _str_lit_at(src, j)
             continue
         if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            if depth == 0:
-                break
-            depth -= 1
-        elif depth == 0 and (c in ",;" or (c == "\n" and src[i:j].strip()
-                                           and not src[i:j].rstrip().endswith(("+", "||", "??")))):
+            end = _find_matching(src, j, c, {"(": ")", "[": "]", "{": "}"}[c])
+            if end == -1:  # 닫히지 않는 식은 파일 끝까지 읽지 않는다
+                return src[i:j + 2000].strip()
+            j = end + 1
+            continue
+        if c in ")]}" or c in ",;" or (c == "\n" and src[i:j].strip()
+                                       and not src[i:j].rstrip().endswith(("+", "||", "??"))):
             break
         j += 1
     return src[i:j].strip()
@@ -1921,10 +1971,10 @@ def extract_rules(files: dict, i18n: dict = None) -> list:
                 rules.append({"kind": "조건 계산", "condition": _collapse(cond, 80),
                               "effect": f"참 → {m.group(2)}, 거짓 → {m.group(3)}", "source": fname})
         # 입력 속성
-        for m in re.finditer(r"\bmin=\{(\w+)\}[^>]*?\bmax=\{([\w.]+)\}", src):
+        for m in re.finditer(r"\bmin=\{(\w+)\}[^>]{0,300}?\bmax=\{([\w.]+)\}", src):
             rules.append({"kind": "범위 제한", "condition": f"min {m.group(1)} / max {m.group(2)}",
                           "effect": "입력값 범위 강제", "source": fname})
-        for m in re.finditer(r"\bmax=\{([\w.]+)\}[^>]*?\bmin=\{(\w+)\}", src):
+        for m in re.finditer(r"\bmax=\{([\w.]+)\}[^>]{0,300}?\bmin=\{(\w+)\}", src):
             rules.append({"kind": "범위 제한", "condition": f"min {m.group(2)} / max {m.group(1)}",
                           "effect": "입력값 범위 강제", "source": fname})
         for m in re.finditer(r"\b(maxLength|minLength|maxlength|minlength)=(?:\{(\d+)\}|\"(\d+)\")", src):
@@ -2170,7 +2220,52 @@ def extract_integrations(files: dict) -> dict:
             "third_party_deps": service + other, "tracking": tracking}
 
 
+# ── 1-K. AI/LLM 연동 감지 (change-management 근거) ──────────────
+
+def extract_ai_signals(root: pathlib.Path, files: dict) -> dict:
+    """AI PRD의 변경관리/예외처리/검증방법 축 중 코드에서 증거가 나오는 부분만
+    반영한다. SDK 의존성과 모델ID 리터럴은 코드 내용에서, 프롬프트/eval 관련
+    파일은 파일명 패턴에서만 찾는다 — 전부 사실 그대로 보고하고 해석(목적·
+    허용오차·품질기준)은 덧붙이지 않는다."""
+    sdk_deps = []
+    pkg = files.get("package.json")
+    if pkg:
+        try:
+            data = json.loads(pkg)
+            all_deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
+            for d in sorted(all_deps):
+                if d in AI_SDK_DEPS or d.startswith(AI_SDK_DEP_PREFIXES):
+                    sdk_deps.append({"name": d, "source": "package.json"})
+        except json.JSONDecodeError:
+            pass
+
+    model_literals = []
+    for fname, src in files.items():
+        if fname == "package.json":
+            continue
+        for pattern, vendor in _MODEL_ID_PATTERNS:
+            for m in re.finditer(pattern, src):
+                model_literals.append({"literal": m.group(0), "vendor": vendor, "source": fname})
+    model_literals = sorted(
+        {(m["literal"], m["source"]): m for m in model_literals}.values(),
+        key=lambda m: (m["vendor"], m["literal"], m["source"]))
+
+    prompt_files, eval_files = [], []
+    for p in _walk_safe_files(root):
+        if any(part in ("node_modules", ".git", "dist", "build") for part in p.parts):
+            continue
+        rel = p.relative_to(root).as_posix()
+        if _PROMPT_FILENAME.search(rel):
+            prompt_files.append(rel)
+        if _EVAL_FILENAME.search(rel):
+            eval_files.append(rel)
+
+    return {"sdk_deps": sdk_deps, "model_literals": list(model_literals),
+            "prompt_files": sorted(prompt_files), "eval_files": sorted(eval_files)}
+
+
 # ── 1-H. As-Is 스냅샷 ────────────────────────────────────────
+
 
 def extract_snapshot(root: pathlib.Path, files: dict) -> dict:
     # 축약 해시 %h 는 clone 방식/core.abbrev 에 따라 달라져 결정성을 해치므로 %H 사용.
@@ -2325,7 +2420,7 @@ def coverage_warnings(root: pathlib.Path, files: dict) -> list:
 
 
 def build_facts_md(root, routes, comps, apis, consts, rules, trans, msgs, state,
-                   integ, snap, secrets, base_urls=None, dead=None, warnings=()) -> str:
+                   integ, snap, secrets, base_urls=None, dead=None, warnings=(), ai_signals=None) -> str:
     s = ["<!-- scripts/extract.py 출력 — 정규식 기반 사실 후보. 코드와 대조하고 틀린 행은 [수동 정정]으로 고친다. -->",
          ""]
     if warnings:
@@ -2413,14 +2508,41 @@ def build_facts_md(root, routes, comps, apis, consts, rules, trans, msgs, state,
                    [[t["event"], t["tool"], _code(t["source"])] for t in integ["tracking"]])
           if integ["tracking"]
           else "트래킹 호출: **[정보 없음 — 트래킹 미구현 또는 서버 측]**",
-          "",
-          *(["## 1-K. 진입점에서 도달하지 않는 파일 (미사용 추정)", "",
-             ", ".join(_code(f) for f in sorted(dead)), "",
-             "> import 그래프 기준. 이 파일들에서 나온 항목은 표에 `(미사용 추정)`으로 표시했다.", ""]
-            if dead else []),
-          f"<!-- 추출 통계: 라우트 {len(screen_routes)} · 컴포넌트 {len(comps)} · API {len(apis)} · "
+          "", "## 1-K. AI/LLM 연동 감지", ""]
+    ai_signals = ai_signals or {"sdk_deps": [], "model_literals": [], "prompt_files": [], "eval_files": []}
+    any_ai = (ai_signals["sdk_deps"] or ai_signals["model_literals"]
+              or ai_signals["prompt_files"] or ai_signals["eval_files"])
+    if any_ai:
+        s += [
+            ("AI/LLM SDK 의존성: " + (", ".join(f"`{d['name']}`" for d in ai_signals["sdk_deps"]))
+             if ai_signals["sdk_deps"] else "AI/LLM SDK 의존성: **해당 없음**"),
+            "",
+            md_table(["모델 ID 리터럴", "추정 벤더", "근거 파일"],
+                     [[f'`{m["literal"]}`', m["vendor"], f'`{m["source"]}`']
+                      for m in ai_signals["model_literals"]])
+            if ai_signals["model_literals"] else "모델 ID 리터럴: **해당 없음**",
+            "",
+            ("프롬프트 관련 파일(파일명 패턴만, 내용 미해석): "
+             + ", ".join(f"`{p}`" for p in ai_signals["prompt_files"]))
+            if ai_signals["prompt_files"] else "프롬프트 관련 파일: **해당 없음**",
+            "",
+            ("평가(eval) 관련 파일(파일명 패턴만, 내용 미해석): "
+             + ", ".join(f"`{p}`" for p in ai_signals["eval_files"]))
+            if ai_signals["eval_files"] else "평가(eval) 관련 파일: **해당 없음**",
+            "",
+        ]
+    else:
+        s += ["AI/LLM 연동 감지된 항목 없음 (SDK 의존성·모델ID 리터럴·"
+              "프롬프트/eval 파일명 패턴 전부 미발견).", ""]
+    if dead:
+        s += ["## 1-L. 진입점에서 도달하지 않는 파일 (미사용 추정)", "",
+              ", ".join(_code(f) for f in sorted(dead)), "",
+              "> import 그래프 기준. 이 파일들에서 나온 항목은 표에 `(미사용 추정)`으로 표시했다.", ""]
+    s += [f"<!-- 추출 통계: 라우트 {len(screen_routes)} · 컴포넌트 {len(comps)} · API {len(apis)} · "
           f"상수 {len(consts)} · 규칙 {len(rules)} · 전환 {len(trans)} · 문구 {len(msgs)} · "
-          f"상태 {len(state)} · 트래킹 {len(integ['tracking'])} -->"]
+          f"상태 {len(state)} · 트래킹 {len(integ['tracking'])}"
+          f" · AI연동(SDK {len(ai_signals['sdk_deps'])}/모델ID {len(ai_signals['model_literals'])}/"
+          f"프롬프트파일 {len(ai_signals['prompt_files'])}/eval파일 {len(ai_signals['eval_files'])}) -->"]
     return "\n".join(s) + "\n"
 
 
@@ -2544,7 +2666,7 @@ def build_flow_skeleton(routes, trans, comps, files=None) -> dict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="결정적 코드 사실 추출기 (1-A~1-H)")
+    ap = argparse.ArgumentParser(description="결정적 코드 사실 추출기 (1-A~1-L)")
     ap.add_argument("target", help="분석 대상 디렉토리 또는 파일")
     ap.add_argument("--output", help="사실 표 Markdown 출력 경로 (생략 시 stdout)")
     ap.add_argument("--emit-flow", help="flowgen용 흐름 스켈레톤 JSON 출력 경로")
@@ -2553,6 +2675,9 @@ def main() -> int:
     root = pathlib.Path(args.target)
     i18n = {}
     if root.is_file():
+        if root.stat().st_size > MAX_FILE_BYTES:
+            print(f"❌ 파일이 상한({MAX_FILE_BYTES:,}B)보다 큽니다: {root}", file=sys.stderr)
+            return 1
         text = root.read_text(encoding="utf-8")
         files = {root.name: _strip_comments(text, markup=root.suffix in (".vue", ".html"))
                  if root.name != "package.json" else text}
@@ -2579,7 +2704,7 @@ def main() -> int:
 
     md = build_facts_md(root, routes, comps, apis, consts, rules, trans, msgs,
                         state, integ, snap, secrets, base_urls, unreachable_files(files),
-                        coverage_warnings(root, files))
+                        coverage_warnings(root, files), extract_ai_signals(root, files))
     literals = _secret_literals(files)
     md = redact(md, literals)
     if args.output:
