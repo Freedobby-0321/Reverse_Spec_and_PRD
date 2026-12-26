@@ -17,6 +17,23 @@ codebase to get a **PRD (why/what) + policy spec (how)** set.
 
 ---
 
+## Install (Claude Code)
+
+Run these inside Claude Code:
+
+```
+/plugin marketplace add WindowHyun/Reverse_Spec_and_PRD
+/plugin install reverse-docs@windowhyun-skills
+```
+
+Then call `/reverse-docs:reverse-spec <path>` or `/reverse-docs:reverse-prd <path>`, or just ask
+in plain words. To update later, run `/plugin marketplace update windowhyun-skills`, then
+`/plugin update reverse-docs@windowhyun-skills` and restart. PDF output also needs the
+[rendering dependencies](#dependencies-for-document-rendering). For claude.ai or Claude Desktop,
+see [ZIP upload](#3-claudeai--claude-desktop--upload-as-a-zip).
+
+---
+
 ## What a "skill" is here (and why it's portable)
 
 Each skill is a `SKILL.md` instructions file plus three plain local Python scripts:
@@ -75,22 +92,22 @@ Docs: <https://code.claude.com/docs/en/skills>
 There is no separate "Claude CLI" product: the terminal tool is **Claude Code**, run via the
 `claude` command. Use the section 1 steps. (Don't confuse it with the Anthropic API SDK.)
 
-### 3. Claude Desktop app — upload as a ZIP
+### 3. claude.ai · Claude Desktop — upload as a ZIP
 
-The Claude chat app supports custom Skills, but via **upload**, not a folder on disk:
+Uploaded skills have stricter rules than Claude Code skills, so build the ZIPs with the script
+instead of compressing the folders by hand:
 
 ```bash
-# macOS/Linux — zip the skill folder (it must contain SKILL.md)
-cd reverse-prd && zip -r ../reverse-prd.zip . && cd ..
-# Windows (PowerShell)
-Compress-Archive -Path reverse-prd\* -DestinationPath reverse-prd.zip
+python3 tools/package.py
 ```
 
-Then in the app: **Settings → Capabilities → Skills → Upload skill**, and select the ZIP.
-Requires a paid plan with code execution enabled. Note: in the desktop ZIP form the `name`
-field is **required** (lowercase letters/numbers/hyphens, ≤64 chars, and it may not contain the
-words "claude" or "anthropic"). To add MCP servers instead, use **Settings → Developer → Edit
-Config** (`claude_desktop_config.json`).
+It writes `dist/reverse-spec.zip` and `dist/reverse-prd.zip`. Each has the skill folder at the top
+level, and its `SKILL.md` has the Claude Code-only parts (`argument-hint`, `${CLAUDE_SKILL_DIR}`,
+`$ARGUMENTS`) removed or replaced.
+
+Upload a ZIP from the Skills area of your account (at the time of writing, **Plugins → Add →
+Upload plugin**, or **Customize → Skills → + → Upload a skill**). Code execution must be enabled.
+The uploaded skill analyzes only the code you give it in the conversation.
 Docs: <https://support.claude.com/en/articles/12512180-use-skills-in-claude>
 
 ### 4. OpenAI Codex CLI — custom prompt + helper script
@@ -210,6 +227,7 @@ Static analysis is honest about its limits:
 
 ```
 .
+├── .claude-plugin/          # plugin and marketplace manifests for `/plugin install`
 ├── reverse-spec/            # reverse policy-spec skill
 │   ├── SKILL.md
 │   ├── reference.md         # shared code-parsing rules
@@ -221,7 +239,8 @@ Static analysis is honest about its limits:
 ├── docs/
 │   └── skill-mcp-review.md  # official-docs-based Skill/MCP compliance review
 ├── tools/
-│   └── check-sync.sh        # verifies the shared-file copies are identical
+│   ├── check-sync.sh        # verifies the shared-file copies are identical
+│   └── package.py           # builds the upload ZIPs into dist/
 ├── tests/                   # regression tests + React/Vue/Next fixtures (python3 -m unittest discover -s tests)
 └── examples/
     ├── mock-shop/           # demo mock e-commerce app (React Router)

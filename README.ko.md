@@ -16,6 +16,23 @@
 
 ---
 
+## 설치 (Claude Code)
+
+Claude Code 안에서 실행한다.
+
+```
+/plugin marketplace add WindowHyun/Reverse_Spec_and_PRD
+/plugin install reverse-docs@windowhyun-skills
+```
+
+`/reverse-docs:reverse-spec <경로>` 또는 `/reverse-docs:reverse-prd <경로>` 로 호출하거나 말로
+요청한다. 업데이트는 `/plugin marketplace update windowhyun-skills` 후
+`/plugin update reverse-docs@windowhyun-skills` 를 실행하고 다시 시작한다. PDF를 만들려면
+[렌더링 의존성](#의존성-문서-렌더링용)도 필요하다. claude.ai·Claude Desktop은
+[ZIP 업로드](#3-claudeai--claude-desktop--zip-업로드)를 참고한다.
+
+---
+
 ## 여기서 "스킬"이란 (그리고 왜 이식 가능한가)
 
 각 스킬은 `SKILL.md` 지침 파일과 순수 로컬 Python 스크립트 3종으로 구성된다.
@@ -74,21 +91,21 @@ mkdir -p .claude/skills && cp -r reverse-prd reverse-spec .claude/skills/
 별도의 "Claude CLI" 제품은 없다. 터미널 도구는 **Claude Code**이고 `claude` 명령으로 실행한다.
 1번 절차를 그대로 사용한다. (Anthropic API SDK와 혼동하지 말 것.)
 
-### 3. Claude Desktop 앱 — ZIP 업로드
+### 3. claude.ai · Claude Desktop — ZIP 업로드
 
-Claude 채팅 앱은 커스텀 Skill을 지원하지만, 디스크 폴더가 아니라 **업로드** 방식이다.
+업로드용 스킬은 Claude Code보다 규칙이 엄격하다. 폴더를 직접 압축하지 말고 스크립트로 만든다.
 
 ```bash
-# macOS/Linux — 스킬 폴더를 zip으로 압축 (SKILL.md 포함되어야 함)
-cd reverse-prd && zip -r ../reverse-prd.zip . && cd ..
-# Windows (PowerShell)
-Compress-Archive -Path reverse-prd\* -DestinationPath reverse-prd.zip
+python3 tools/package.py
 ```
 
-앱에서 **설정 → Capabilities → Skills → Upload skill** 로 ZIP을 선택한다. 코드 실행이
-활성화된 유료 플랜이 필요하다. 데스크톱 ZIP 형식에서는 `name` 필드가 **필수**다(소문자
-영숫자·하이픈, 64자 이하, "claude"/"anthropic" 단어 포함 불가). MCP 서버를 추가하려면
-**설정 → Developer → Edit Config** (`claude_desktop_config.json`)를 사용한다.
+`dist/reverse-spec.zip`, `dist/reverse-prd.zip`이 생긴다. ZIP 최상위에 스킬 폴더가 있고, 안의
+`SKILL.md`에서는 Claude Code 전용 요소(`argument-hint`, `${CLAUDE_SKILL_DIR}`, `$ARGUMENTS`)를
+제거하거나 바꾼다.
+
+계정의 스킬 화면에서 ZIP을 올린다(작성 시점 기준 **Plugins → Add → Upload plugin** 또는
+**Customize → Skills → + → Upload a skill**). 코드 실행이 켜져 있어야 한다. 업로드한 스킬은
+대화에 올린 코드만 분석한다.
 문서: <https://support.claude.com/en/articles/12512180-use-skills-in-claude>
 
 ### 4. OpenAI Codex CLI — 커스텀 프롬프트 + 스크립트
@@ -204,6 +221,7 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 
 ```
 .
+├── .claude-plugin/          # `/plugin install`용 플러그인·마켓플레이스 매니페스트
 ├── reverse-spec/            # 역기획 정책서 스킬
 │   ├── SKILL.md
 │   ├── reference.md         # 공통 코드 파싱 규칙
@@ -215,7 +233,8 @@ PDF는 공유/인쇄용. `--format docx,html`을 지정하면 PDF 대신 Word로
 ├── docs/
 │   └── skill-mcp-review.md  # 공식 문서 기반 Skill/MCP 준수 리뷰
 ├── tools/
-│   └── check-sync.sh        # 공유 파일 사본 일치 검증 스크립트
+│   ├── check-sync.sh        # 공유 파일 사본 일치 검증 스크립트
+│   └── package.py           # 업로드용 ZIP을 dist/에 생성
 ├── tests/                   # 회귀 테스트 + React/Vue/Next 픽스처 (python3 -m unittest discover -s tests)
 └── examples/
     ├── mock-shop/           # 데모용 목 e-커머스 앱 (React Router)
