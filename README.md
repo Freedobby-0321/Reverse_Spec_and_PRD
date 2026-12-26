@@ -239,19 +239,25 @@ Static analysis is honest about its limits:
 ├── docs/
 │   └── skill-mcp-review.md  # official-docs-based Skill/MCP compliance review
 ├── tools/
-│   ├── check-sync.sh        # verifies the shared-file copies are identical
+│   ├── check-sync.sh        # verifies the shared-file copies are identical (also run in CI)
 │   └── package.py           # builds the upload ZIPs into dist/
+├── .github/workflows/
+│   └── check-sync.yml       # CI: shared-file sync + py_compile on every push/PR
 ├── tests/                   # regression tests + React/Vue/Next fixtures (python3 -m unittest discover -s tests)
 └── examples/
     ├── mock-shop/           # demo mock e-commerce app (React Router)
+    ├── ai-support-bot/      # demo AI chatbot app (openai SDK) — exercises AI/LLM detection (1-K)
+    ├── ai-support-bot-output/ # its PRD: facts, flow, body md, PDF+HTML sample
     ├── reverse-prd-output/  # sample PRD from mock-shop (PDF+HTML pair, body md, flow JSON/SVG)
     ├── review-output/       # this review report rendered as a PDF+HTML pair
     └── hybrid-demo/         # hybrid-extraction proof of concept (determinism demo)
 ```
 
-> `reference.md` and `scripts/render.py` are kept as **identical copies** in both skills (a
-> skill can only reference files inside its own directory via `${CLAUDE_SKILL_DIR}`). Edit one,
-> copy to the other, then verify with `bash tools/check-sync.sh` before committing.
+> `reference.md` and `scripts/{extract,render,flowgen}.py` are kept as **identical copies** in
+> both skills (a skill can only reference files inside its own directory via
+> `${CLAUDE_SKILL_DIR}`). Edit one, copy to the other, then verify with
+> `bash tools/check-sync.sh` — CI runs the same check on every push/PR. (`SKILL.md` files are
+> intentionally different and not synced.)
 
 ---
 
@@ -281,4 +287,4 @@ never been run. See
 ## See also
 
 - Official-docs-based compliance review: [`docs/skill-mcp-review.md`](docs/skill-mcp-review.md)
-- Sample output preview: `examples/reverse-prd-output/reverse_prd_mock-shop_sample.html`
+- Sample output previews: `examples/reverse-prd-output/reverse_prd_mock-shop_sample.html`, `examples/ai-support-bot-output/reverse_prd_ai-support-bot_sample.html` (AI-integration example: cover, auto TOC, status badges)
