@@ -527,12 +527,19 @@ class Render(unittest.TestCase):
             self.skipTest("weasyprint 미설치")
         path = "`src/component/Community/VeryLongComponentFileNameNumberOne.jsx`"
         row = ["MSG-101", "게시물이 북마크에 추가되었습니다!", "확인(alert)", "`updatedBookmarkStatus`", path]
-        md = x.md_table(["ID", "문구", "유형", "노출 조건", "근거 파일"], [row])
-        doc = HTML(string=render.build_html(md, "t", "#2c2c2c")).render()
-        for page in doc.pages:
-            for box in page._page_box.descendants():
-                if getattr(box, "element_tag", None) == "table" and hasattr(box, "position_x"):
-                    self.assertLessEqual(box.position_x + box.width, page.width - 40)
+        # 6열: 셀 여백만 144px라, 끊기지 않는 값이 여러 열에 있으면 A4를 넘었다 (실제 문서의 행)
+        wide = [["M-049", "신고 사유를 선택해주세요.", "확인(alert)", "`!selectedReason`", "`PostDetail.jsx`", ""],
+                ["M-085", "주소 업데이트에 실패했습니다.", "확인(alert)", "`실패 시(catch)`",
+                 "`ProfileChangePage.jsx`", "도달 불가"],
+                ["M-091", "지역명을 검색하세요", "placeholder", "-", "`RegionSelector.jsx`", "화면 오류(F-01)"]]
+        for header, cells in ((["ID", "문구", "유형", "노출 조건", "근거 파일"], [row]),
+                              (["ID", "문구", "유형", "노출 조건", "파일", "비고"], wide)):
+            md = x.md_table(header, cells)
+            doc = HTML(string=render.build_html(md, "t", "#2c2c2c")).render()
+            for page in doc.pages:
+                for box in page._page_box.descendants():
+                    if getattr(box, "element_tag", None) == "table" and hasattr(box, "position_x"):
+                        self.assertLessEqual(box.position_x + box.width, page.width - 40, header)
 
     def test_html_and_pdf_both_generated(self):
         with tempfile.TemporaryDirectory() as d:

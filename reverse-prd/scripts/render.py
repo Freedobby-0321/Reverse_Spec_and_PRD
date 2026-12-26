@@ -65,17 +65,25 @@ def _make_url_fetcher():
 def _mark_long_cells(html: str) -> str:
     """공백 없는 긴 값(파일 경로·조건식)이 든 셀만 임의 위치 줄바꿈을 허용한다.
     전체 셀에 적용하면 `MSG-01` 같은 짧은 ID까지 글자 단위로 쪼개진다."""
-    def mark(m):
-        tag, attrs, inner = m.group(1), m.group(2) or "", m.group(3)
-        text = re.sub(r"<[^>]+>", " ", inner).strip()
-        if any(len(tok) > 18 for tok in text.split()):
-            # 경로는 `/` 뒤에서 먼저 끊기도록 (태그의 `</…>`는 건드리지 않는다)
-            inner = re.sub(r"(?<![<\s])/(?=\w)", "/<wbr>", inner)
-            return f'<{tag}{attrs} class="wrap">{inner}</{tag}>'
-        if len(text) <= 10:  # `MSG-01`, `기준 커밋` 같은 짧은 값은 글자 단위로 쪼개지 않는다
-            return f'<{tag}{attrs} class="short">{inner}</{tag}>'
-        return m.group(0)
-    return re.sub(r"<(td|th)(\s[^>]*)?>(.*?)</\1>", mark, html, flags=re.S)
+    def mark_table(table):
+        # 최소 너비의 합이 A4를 넘으면 표가 잘린다 — 열이 많을수록 줄이고 6열부터는 두지 않는다
+        columns = len(re.findall(r"<th\b", table.group(0)))
+        wide = {5: " narrow"}.get(columns, " roomy" if columns <= 4 else "")
+
+        def mark(m):
+            tag, attrs, inner = m.group(1), m.group(2) or "", m.group(3)
+            text = re.sub(r"<[^>]+>", " ", inner).strip()
+            if any(len(tok) > 18 for tok in text.split()):
+                # 경로는 `/` 뒤에서 먼저 끊기도록 (태그의 `</…>`는 건드리지 않는다)
+                inner = re.sub(r"(?<![<\s])/(?=\w)", "/<wbr>", inner)
+                return f'<{tag}{attrs} class="wrap{wide}">{inner}</{tag}>'
+            if len(text) <= 10:  # `MSG-01`, `기준 커밋` 같은 짧은 값은 글자 단위로 쪼개지 않는다
+                return f'<{tag}{attrs} class="short">{inner}</{tag}>'
+            return m.group(0)
+        marked = re.sub(r"<(td|th)(\s[^>]*)?>(.*?)</\1>", mark, table.group(0), flags=re.S)
+        # 6열부터는 좌우 여백이 본문 폭을 잡아먹어 표가 잘린다
+        return marked.replace("<table>", '<table class="dense">', 1) if columns >= 6 else marked
+    return re.sub(r"<table\b.*?</table>", mark_table, html, flags=re.S)
 
 
 def build_html(md_text: str, title: str, accent: str, lang: str = "ko") -> str:
@@ -100,8 +108,11 @@ def build_html(md_text: str, title: str, accent: str, lang: str = "ko") -> str:
   th {{ background: {accent}; color: white; padding: 8px 12px; text-align: left; }}
   td {{ border: 1px solid #ccc; padding: 7px 12px; vertical-align: top; }}
   tr:nth-child(even) td {{ background: #f5f7fa; }}
-  td.wrap, th.wrap {{ overflow-wrap: anywhere; min-width: 8em; }}
+  td.wrap, th.wrap {{ overflow-wrap: anywhere; }}
+  td.roomy, th.roomy {{ min-width: 8em; }}
+  td.narrow, th.narrow {{ min-width: 6em; }}
   td.short, th.short {{ white-space: nowrap; }}
+  table.dense td, table.dense th {{ padding-left: 5px; padding-right: 5px; }}
   code {{ background: #eef2f7; padding: 2px 5px; border-radius: 3px; font-size: 9.5pt; }}
   pre {{ background: #1e1e1e; color: #d4d4d4; padding: 14px; border-radius: 6px;
          font-size: 9pt; overflow-x: auto; }}
