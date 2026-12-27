@@ -22,7 +22,7 @@ codebase to get a **PRD (why/what) + policy spec (how)** set.
 Run these inside Claude Code:
 
 ```
-/plugin marketplace add WindowHyun/Reverse_Spec_and_PRD
+/plugin marketplace add Freedobby-0321/Reverse_Spec_and_PRD
 /plugin install reverse-docs@windowhyun-skills
 ```
 
