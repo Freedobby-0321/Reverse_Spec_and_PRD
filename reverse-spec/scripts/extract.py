@@ -2408,7 +2408,7 @@ def coverage_warnings(root: pathlib.Path, files: dict, only: pathlib.Path = None
     for p in [only] if only else _walk_safe_files(root):
         if p.suffix in _OTHER_LANG_EXT and not any(part in SKIP_DIRS for part in p.relative_to(root).parts):
             other[p.suffix] = other.get(p.suffix, 0) + 1
-    analyzed = sum(1 for f in files if not f.endswith(("package.json", ".html")))
+    analyzed = sum(1 for f in files if f.endswith(SRC_EXT) and not f.endswith(".html"))  # 직접 지정한 .py는 제외
     if sum(other.values()) > analyzed:
         kinds = ", ".join(f"`{k}` {v}개" for k, v in sorted(other.items(), key=lambda kv: -kv[1])[:3])
         out.append(f"**지원 범위 밖 코드가 대부분이다** ({kinds} / 분석한 소스 {analyzed}개). "

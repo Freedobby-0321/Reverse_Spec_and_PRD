@@ -652,6 +652,11 @@ class MergedFromMain(unittest.TestCase):
         self.assertNotIn("eval.ts", out)
         self.assertNotIn("추출 범위 경고", out)
 
+    def test_single_unsupported_file_is_still_warned_about(self):
+        out = self._facts({"target.py": "x = 1", "other.py": "x = 2"}, "target.py")
+        self.assertIn("지원 범위 밖 코드가 대부분이다", out)
+        self.assertIn("`.py` 1개 / 분석한 소스 0개", out)
+
     def test_project_under_a_build_directory_keeps_its_prompt_files(self):
         out = self._facts({"build/app/src/prompts/system.ts": "export const P = 1;",
                            "build/app/dist/prompts/copy.js": "export const P = 1;"}, "build/app")
