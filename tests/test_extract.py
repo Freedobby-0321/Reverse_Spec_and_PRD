@@ -628,6 +628,42 @@ class MergedFromMain(unittest.TestCase):
         for found in ("`openai`", "`gpt-4o-mini`", "`src/prompts/systemPrompt.ts`", "`src/evals/chatbot.eval.ts`"):
             self.assertIn(found, section)
 
+    def _facts(self, tree, target=""):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in tree.items():
+                path = pathlib.Path(d) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return subprocess.run([sys.executable, str(SCRIPTS / "extract.py"), str(pathlib.Path(d) / target)],
+                                  capture_output=True, text=True, check=True).stdout
+
+    def test_ai_sdk_in_a_workspace_manifest_is_reported(self):
+        out = self._facts({"package.json": '{"workspaces": ["packages/*"]}',
+                           "packages/chat/package.json": '{"dependencies": {"openai": "^4"}}',
+                           "packages/empty/package.json": '{"dependencies": null}',
+                           "packages/chat/src/a.ts": "export const A = 1;"})
+        self.assertIn("`openai`", out.split("## 1-K. AI/LLM 연동 감지")[1])
+
+    def test_single_file_target_ignores_its_neighbours(self):
+        out = self._facts({"src/a.ts": "export const A = 1;", "src/prompts/system.ts": "export const P = 1;",
+                           "src/evals/x.eval.ts": "export const E = 1;",
+                           "src/one.py": "x = 1", "src/two.py": "x = 2"}, "src/a.ts")
+        self.assertNotIn("prompts/", out)
+        self.assertNotIn("eval.ts", out)
+        self.assertNotIn("추출 범위 경고", out)
+
+    def test_single_unsupported_file_is_still_warned_about(self):
+        out = self._facts({"target.py": "x = 1", "other.py": "x = 2"}, "target.py")
+        self.assertIn("지원 범위 밖 코드가 대부분이다", out)
+        self.assertIn("`.py` 1개 / 분석한 소스 0개", out)
+
+    def test_project_under_a_build_directory_keeps_its_prompt_files(self):
+        out = self._facts({"build/app/src/prompts/system.ts": "export const P = 1;",
+                           "build/app/dist/prompts/copy.js": "export const P = 1;"}, "build/app")
+        section = out.split("## 1-K. AI/LLM 연동 감지")[1]
+        self.assertIn("`src/prompts/system.ts`", section)
+        self.assertNotIn("dist/prompts", section)
+
     def test_oversized_single_file_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             big = pathlib.Path(d) / "big.js"
