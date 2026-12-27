@@ -422,16 +422,24 @@ def _bindings(fname: str, src: str, files: dict) -> dict:
     return out
 
 
+def _manifest_deps(text: str, keys=("dependencies", "devDependencies")) -> dict:
+    """package.json 본문의 의존성. 깨졌거나 `"dependencies": null`처럼 모양이 다르면 건너뛴다."""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    deps = {}
+    for key in keys:
+        if isinstance(data, dict) and isinstance(data.get(key), dict):
+            deps.update(data[key])
+    return deps
+
+
 def _package_deps(files: dict) -> set:
     deps = set()
     for fname, text in files.items():
         if fname.endswith("package.json"):
-            try:
-                data = json.loads(text)
-            except json.JSONDecodeError:
-                continue
-            deps |= set(data.get("dependencies", {})) | set(data.get("devDependencies", {}))
-            deps |= set(data.get("peerDependencies", {}))
+            deps |= set(_manifest_deps(text, ("dependencies", "devDependencies", "peerDependencies")))
     return deps
 
 
@@ -2188,12 +2196,7 @@ def extract_integrations(files: dict) -> dict:
     for fname, text in sorted(files.items()):
         if not fname.endswith("package.json"):
             continue
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            continue
-        all_deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
-        for d in sorted(all_deps):
+        for d in sorted(_manifest_deps(text)):
             if d in FRAMEWORK_DEPS or d.startswith("@types/"):
                 continue
             (service if _SERVICE_HINT_RE.search(d) else other).append(d)
@@ -2222,26 +2225,24 @@ def extract_integrations(files: dict) -> dict:
 
 # ── 1-K. AI/LLM 연동 감지 (change-management 근거) ──────────────
 
-def extract_ai_signals(root: pathlib.Path, files: dict) -> dict:
+def extract_ai_signals(root: pathlib.Path, files: dict, only: pathlib.Path = None) -> dict:
     """AI PRD의 변경관리/예외처리/검증방법 축 중 코드에서 증거가 나오는 부분만
     반영한다. SDK 의존성과 모델ID 리터럴은 코드 내용에서, 프롬프트/eval 관련
     파일은 파일명 패턴에서만 찾는다 — 전부 사실 그대로 보고하고 해석(목적·
-    허용오차·품질기준)은 덧붙이지 않는다."""
-    sdk_deps = []
-    pkg = files.get("package.json")
-    if pkg:
-        try:
-            data = json.loads(pkg)
-            all_deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
-            for d in sorted(all_deps):
-                if d in AI_SDK_DEPS or d.startswith(AI_SDK_DEP_PREFIXES):
-                    sdk_deps.append({"name": d, "source": "package.json"})
-        except json.JSONDecodeError:
-            pass
+    허용오차·품질기준)은 덧붙이지 않는다. `only`는 파일 하나만 분석할 때 그
+    파일이며, 옆 파일은 분석 대상이 아니다."""
+    found = {}  # 모노레포는 SDK를 하위 패키지에만 선언한다
+    for fname, text in sorted(files.items()):
+        if not fname.endswith("package.json"):
+            continue
+        for d in _manifest_deps(text):
+            if d in AI_SDK_DEPS or d.startswith(AI_SDK_DEP_PREFIXES):
+                found.setdefault(d, fname)
+    sdk_deps = [{"name": d, "source": found[d]} for d in sorted(found)]
 
     model_literals = []
     for fname, src in files.items():
-        if fname == "package.json":
+        if fname.endswith("package.json"):
             continue
         for pattern, vendor in _MODEL_ID_PATTERNS:
             for m in re.finditer(pattern, src):
@@ -2251,10 +2252,11 @@ def extract_ai_signals(root: pathlib.Path, files: dict) -> dict:
         key=lambda m: (m["vendor"], m["literal"], m["source"]))
 
     prompt_files, eval_files = [], []
-    for p in _walk_safe_files(root):
-        if any(part in ("node_modules", ".git", "dist", "build") for part in p.parts):
+    for p in [only] if only else _walk_safe_files(root):
+        parts = p.relative_to(root).parts  # 프로젝트 바깥 경로의 build/dist는 상관없다
+        if any(part in ("node_modules", ".git", "dist", "build") for part in parts):
             continue
-        rel = p.relative_to(root).as_posix()
+        rel = "/".join(parts)
         if _PROMPT_FILENAME.search(rel):
             prompt_files.append(rel)
         if _EVAL_FILENAME.search(rel):
@@ -2399,11 +2401,11 @@ _SDK_DATA_RE = re.compile(
     r"\b(?:useQuery|useMutation)\s*\(\s*gql`")
 
 
-def coverage_warnings(root: pathlib.Path, files: dict) -> list:
+def coverage_warnings(root: pathlib.Path, files: dict, only: pathlib.Path = None) -> list:
     """표에 없는 것이 '없는 것'으로 읽히지 않도록, 추출기가 못 보는 영역을 문서 첫머리에 알린다."""
     out = []
     other = {}
-    for p in _walk_safe_files(root):
+    for p in [only] if only else _walk_safe_files(root):
         if p.suffix in _OTHER_LANG_EXT and not any(part in SKIP_DIRS for part in p.relative_to(root).parts):
             other[p.suffix] = other.get(p.suffix, 0) + 1
     analyzed = sum(1 for f in files if not f.endswith(("package.json", ".html")))
@@ -2674,7 +2676,9 @@ def main() -> int:
 
     root = pathlib.Path(args.target)
     i18n = {}
+    only = None
     if root.is_file():
+        only = root
         if root.stat().st_size > MAX_FILE_BYTES:
             print(f"❌ 파일이 상한({MAX_FILE_BYTES:,}B)보다 큽니다: {root}", file=sys.stderr)
             return 1
@@ -2704,7 +2708,8 @@ def main() -> int:
 
     md = build_facts_md(root, routes, comps, apis, consts, rules, trans, msgs,
                         state, integ, snap, secrets, base_urls, unreachable_files(files),
-                        coverage_warnings(root, files), extract_ai_signals(root, files))
+                        coverage_warnings(root, files, only),
+                        extract_ai_signals(root, files, only))
     literals = _secret_literals(files)
     md = redact(md, literals)
     if args.output:
